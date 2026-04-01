@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>VGTPro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/dexie/dist/dexie.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
+        body { font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
+        #map { height: calc(100vh - 140px); width: 100%; border-radius: 1.5rem; }
+        .tab-content { display: none; height: calc(100vh - 120px); overflow-y: auto; scrollbar-width: none; }
+        .tab-content::-webkit-scrollbar { display: none; }
+        .tab-content.active { display: block; }
+        .input-minimal { background: transparent; border: none; border-bottom: 1.5px solid #e2e8f0; border-radius: 0; padding: 10px 0; transition: all 0.2s ease; }
+        .input-minimal:focus { outline: none; border-bottom-color: #2563eb; background: linear-gradient(to top, rgba(37, 99, 235, 0.02), transparent); }
+        select.input-minimal { appearance: none; -webkit-appearance: none; }
+        .label-custom { font-size: 11px; font-weight: 800; color: #2563eb; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 2px; display: block; }
+        .pill-active { background-color: #2563eb !important; color: white !important; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2); }
+
+        /* --- TOASTS --- */
+        #toast-container { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 9999; width: 90%; max-width: 320px; pointer-events: none; }
+        .toast-card { background: rgba(15, 23, 42, 0.9); backdrop-filter: blur(8px); color: white; padding: 14px 20px; border-radius: 1.25rem; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; display: flex; align-items: center; gap: 10px; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3); margin-top: 10px; animation: toastIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        @keyframes toastIn { from { opacity: 0; transform: translateY(20px) scale(0.9); } to { opacity: 1; transform: translateY(0) scale(1); } }
+        .toast-out { animation: toastOut 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        @keyframes toastOut { to { opacity: 0; transform: translateY(-20px) scale(0.9); } }
+
+        /* --- MODAL --- */
+        #confirm-modal { display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.4); backdrop-filter: blur(4px); z-index: 10000; align-items: center; justify-content: center; padding: 24px; }
+        .modal-card { background: white; width: 100%; max-width: 320px; border-radius: 2rem; padding: 32px; text-align: center; box-shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.25); animation: modalIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1); }
+        @keyframes modalIn { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: scale(1); } }
+
+        .fade-in-up { animation: fadeInUp 0.3s ease-out; }
+        @keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+
+     <script>
+            if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js');
+            }
+    </script>
+</head>
+<body class="bg-slate-50 text-slate-900">
+
+    <div id="toast-container"></div>
+
+    <div id="confirm-modal">
+        <div class="modal-card">
+            <div class="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-6">
+                <i data-lucide="help-circle" class="text-red-500 w-8 h-8"></i>
+            </div>
+            <h3 class="text-lg font-extrabold text-slate-800 mb-2 uppercase tracking-tight">¿Estás seguro?</h3>
+            <p id="confirm-text" class="text-slate-500 text-xs font-medium leading-relaxed mb-8 uppercase tracking-wide">Esta acción no se puede deshacer.</p>
+            <div class="flex flex-col gap-3">
+                <button id="modal-confirm-btn" class="w-full bg-red-600 text-white py-4 rounded-2xl font-bold text-[11px] uppercase tracking-widest shadow-lg shadow-red-100">Sí, eliminar</button>
+                <button onclick="closeConfirmModal()" class="w-full bg-slate-100 text-slate-500 py-4 rounded-2xl font-bold text-[11px] uppercase tracking-widest">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <header class="sticky top-0 z-[1000] bg-slate-50/80 backdrop-blur-md px-4 py-3">
+        <nav class="flex gap-1 p-1 bg-white rounded-full border border-slate-200 shadow-sm max-w-sm mx-auto">
+            <button onclick="switchTab('form')" id="btn-form" class="pill flex-1 py-2 rounded-full text-slate-400 font-bold text-[9px] transition-all pill-active uppercase tracking-wider">Registro</button>
+            <button onclick="switchTab('mapa')" id="btn-mapa" class="pill flex-1 py-2 rounded-full text-slate-400 font-bold text-[9px] transition-all uppercase tracking-wider">Mapa</button>
+            <button onclick="switchTab('lista')" id="btn-lista" class="pill flex-1 py-2 rounded-full text-slate-400 font-bold text-[9px] transition-all uppercase tracking-wider">Historial</button>
+        </nav>
+    </header>
+
+    <main class="px-6 max-w-md mx-auto">
+        <div id="tab-form" class="tab-content active fade-in-up">
+            <div class="py-4">
+                <h2 class="text-xl font-extrabold text-blue-600 mb-8 text-center uppercase tracking-tight">Registro de VGTs</h2>
+                <div class="space-y-8">
+                    <div class="relative">
+                        <label class="label-custom">N° de Poste</label>
+                        <input type="text" id="idPoste" placeholder="EJ: P-001" class="input-minimal w-full font-mono text-lg placeholder:text-slate-300 placeholder:font-sans uppercase">
+                    </div>
+                    <div class="relative">
+                        <label class="label-custom">Tipo de VGT</label>
+                        <div class="relative flex items-center">
+                            <select id="tipoVGT" class="input-minimal w-full font-bold text-slate-700 bg-transparent z-10">
+                                <option value="" disabled selected hidden>SELECCIONAR TIPO</option>
+                                <option value="TENSION">TENSIÓN</option>
+                                <option value="POSTE DE PASO">POSTE DE PASO</option>
+                                <option value="NAP">NAP</option>
+                                <option value="MANGA">MANGA</option>
+                                <option value="RESERVA">RESERVA</option>
+                            </select>
+                            <i data-lucide="chevron-down" class="absolute right-0 w-4 h-4 text-slate-400 pointer-events-none"></i>
+                        </div>
+                    </div>
+                    <div class="relative">
+                        <label class="label-custom">Observación</label>
+                        <input type="text" id="obsVGT" placeholder="OPCIONAL" class="input-minimal w-full text-sm placeholder:text-slate-300 uppercase">
+                    </div>
+                    <div class="pt-4">
+                        <button onclick="capturarVGT()" class="w-full bg-blue-600 text-white py-4 rounded-2xl font-bold text-[11px] shadow-lg shadow-blue-100 active:scale-95 transition-all flex justify-center items-center gap-2 uppercase tracking-widest">
+                            <i data-lucide="save" class="w-4 h-4 text-blue-200"></i> Guardar VGT
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="tab-mapa" class="tab-content fade-in-up">
+            <div id="map" class="shadow-md border border-white"></div>
+        </div>
+
+        <div id="tab-lista" class="tab-content pb-20 fade-in-up">
+            <div class="flex flex-wrap gap-2 py-4">
+                <button onclick="exportarExcel()" class="flex-1 bg-white border border-slate-100 p-3 rounded-xl font-bold text-[9px] flex items-center justify-center gap-2 text-slate-500 shadow-sm active:bg-slate-50">
+                    <i data-lucide="file-spreadsheet" class="text-emerald-500 w-4 h-4"></i> EXCEL
+                </button>
+                <button onclick="exportarKMZ()" class="flex-1 bg-white border border-slate-100 p-3 rounded-xl font-bold text-[9px] flex items-center justify-center gap-2 text-slate-500 shadow-sm active:bg-slate-50">
+                    <i data-lucide="map" class="text-orange-500 w-4 h-4"></i> KMZ (EARTH)
+                </button>
+                <button onclick="openConfirmModal('ALL')" class="w-full bg-red-50 border border-red-100 p-3 rounded-xl font-bold text-[9px] flex items-center justify-center gap-2 text-red-500 shadow-sm active:bg-red-100 mt-2 uppercase tracking-widest">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i> Borrar Todo el Historial
+                </button>
+            </div>
+            <div id="container-lista" class="space-y-3"></div>
+        </div>
+    </main>
+
+    <script>
+        const db = new Dexie("VGT_Original_Zulia");
+        db.version(1).stores({ postes: '++id, numero, tipo, obs, lat, lng, fecha' });
+
+        // Mapa centrado en la coordenada específica solicitada
+        const map = L.map('map', { zoomControl: false }).setView([8.999307419734324, -71.91576673683566], 17);
+        L.tileLayer('https://{s}.google.com/vt/lyrs=s,h&x={x}&y={y}&z={z}', {
+            subdomains:['mt0','mt1','mt2','mt3'],
+            attribution: 'Google Hybrid'
+        }).addTo(map);
+        let markersLayer = L.layerGroup().addTo(map);
+
+        function openConfirmModal(target) {
+            const modal = document.getElementById('confirm-modal');
+            const confirmBtn = document.getElementById('modal-confirm-btn');
+            const text = document.getElementById('confirm-text');
+            modal.style.display = 'flex';
+            if(target === 'ALL') {
+                text.innerText = "¿Estás seguro de borrar TODO el historial permanentemente?";
+                confirmBtn.onclick = async () => {
+                    await db.postes.clear();
+                    closeConfirmModal();
+                    actualizarTodo();
+                    showToast("Historial vaciado");
+                };
+            } else {
+                text.innerText = "¿Deseas eliminar este registro?";
+                confirmBtn.onclick = async () => {
+                    await db.postes.delete(target);
+                    closeConfirmModal();
+                    actualizarTodo();
+                    showToast("Registro eliminado");
+                };
+            }
+        }
+
+        function closeConfirmModal() { document.getElementById('confirm-modal').style.display = 'none'; }
+
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = 'toast-card';
+            const icon = type === 'success' ? 'check-circle' : 'alert-circle';
+            const iconColor = type === 'success' ? 'text-emerald-400' : 'text-red-400';
+            toast.innerHTML = `<i data-lucide="${icon}" class="${iconColor} w-4 h-4"></i> <span>${message}</span>`;
+            container.appendChild(toast);
+            lucide.createIcons();
+            setTimeout(() => {
+                toast.classList.add('toast-out');
+                setTimeout(() => toast.remove(), 400);
+            }, 3000);
+        }
+
+        function switchTab(tabId) {
+            document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.pill').forEach(p => p.classList.remove('pill-active'));
+            document.getElementById('tab-' + tabId).classList.add('active');
+            document.getElementById('btn-' + tabId).classList.add('pill-active');
+            if(tabId === 'mapa') setTimeout(() => map.invalidateSize(), 200);
+            if(tabId === 'lista') actualizarTodo();
+        }
+
+        async function actualizarTodo() {
+            const datos = await db.postes.orderBy('id').toArray();
+            const listaDiv = document.getElementById('container-lista');
+            const datosDisplay = [...datos].reverse();
+            listaDiv.innerHTML = datosDisplay.length ? datosDisplay.map((p) => {
+                const realIndex = datos.indexOf(p) + 1;
+                return `
+                <div class="bg-white p-4 rounded-2xl flex justify-between items-center shadow-sm border border-slate-100">
+                    <div>
+                        <div class="flex items-center gap-2 mb-0.5">
+                            <span class="font-bold text-slate-800 text-sm tracking-tight">${realIndex} - ${p.numero} - ${p.tipo}</span>
+                        </div>
+                        <p class="text-[8px] text-slate-400 font-medium">${p.fecha}</p>
+                        ${p.obs ? `<p class="text-[9px] text-slate-500 mt-1 italic uppercase">${p.obs}</p>` : ''}
+                    </div>
+                    <button onclick="openConfirmModal(${p.id})" class="text-slate-200 hover:text-red-400 p-2"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                </div>
+            `}).join('') : '<div class="text-center py-20 text-slate-300 font-bold uppercase tracking-widest text-[9px] italic">No hay registros</div>';
+            markersLayer.clearLayers();
+            datos.forEach(p => { 
+                L.circleMarker([p.lat, p.lng], { radius: 6, fillColor: "#2563eb", color: "#fff", weight: 2, opacity: 1, fillOpacity: 0.9 }).addTo(markersLayer);
+            });
+            lucide.createIcons();
+        }
+
+        function capturarVGT() {
+            const numero = document.getElementById('idPoste').value.toUpperCase();
+            const tipo = document.getElementById('tipoVGT').value;
+            const obs = document.getElementById('obsVGT').value;
+            if(!numero || !tipo) return showToast("Faltan datos", "error");
+            showToast("Localizando...");
+            navigator.geolocation.getCurrentPosition(async (pos) => {
+                await db.postes.add({ numero, tipo, obs, lat: pos.coords.latitude, lng: pos.coords.longitude, fecha: new Date().toLocaleString() });
+                document.getElementById('idPoste').value = "";
+                document.getElementById('tipoVGT').selectedIndex = 0; 
+                document.getElementById('obsVGT').value = "";
+                actualizarTodo();
+                showToast("Guardado");
+            }, (e) => showToast("Error GPS", "error"), {enableHighAccuracy: true});
+        }
+
+        async function exportarExcel() {
+            const d = await db.postes.toArray();
+            if(!d.length) return showToast("Sin datos", "error");
+            const rows = d.map((p, i) => ({
+                "ID": String(i + 1),
+                "N° de Poste": String(p.numero),
+                "Latitud": String(p.lat).replace(',', '.'),
+                "Longitud": String(p.lng).replace(',', '.'),
+                "Tipo de VGT": String(p.tipo),
+                "Observación": String(p.obs || ""),
+                "Fecha": String(p.fecha)
+            }));
+            const ws = XLSX.utils.json_to_sheet(rows);
+            const range = XLSX.utils.decode_range(ws['!ref']);
+            for(let R = range.s.r; R <= range.e.r; ++R) {
+                for(let C = range.s.c; C <= range.e.c; ++C) {
+                    const cell_address = {c:C, r:R};
+                    const cell_ref = XLSX.utils.encode_cell(cell_address);
+                    if(ws[cell_ref]) ws[cell_ref].t = 's'; 
+                }
+            }
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Levantamiento");
+            XLSX.writeFile(wb, "VGT_Reporte.xlsx");
+            showToast("Excel Exportado");
+        }
+
+        async function exportarKMZ() {
+            const d = await db.postes.toArray();
+            if(!d.length) return showToast("Sin datos", "error");
+            let kml = `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>VGT Levantamiento</name>`;
+            d.forEach((p, i) => { 
+                kml += `<Placemark><name>${i+1} - ${p.numero} - ${p.tipo}</name><description>Obs: ${p.obs || 'N/A'}</description><Point><coordinates>${p.lng},${p.lat},0</coordinates></Point></Placemark>`; 
+            });
+            kml += `</Document></kml>`;
+            const zip = new JSZip();
+            zip.file("doc.kml", kml);
+            const content = await zip.generateAsync({type:"blob"});
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(content);
+            a.download = "VGT_Levantamiento.kmz";
+            a.click();
+            showToast("KMZ Exportado");
+        }
+
+        actualizarTodo();
+        lucide.createIcons();
+    </script>
+</body>
+</html>
